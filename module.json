@@ -3,13 +3,13 @@
     "author": "hyacinth",
     "version": "11/28/2026",
     "description": "Translates incoming and outgoing messages to another language using AI models.",
-    "supportUrl": "https://github.com/mods-for-me/translate-chat-ai/issues",
+    "supportUrl": "https://github.com/vldrdsk/translate-chat-ai/issues",
     "options": {
         "niceName": "translate-chat-ai",
-        "settingsVersion": 3,
+        "settingsVersion": 5,
         "settingsFile": "config.json",
         "settingsMigrator": "src/setting_migration.js"
     },
-    "servers": ["https://raw.githubusercontent.com/mods-for-me/translate-chat-ai/master/"],
+    "servers": ["https://raw.githubusercontent.com/vldrdsk/translate-chat-ai/main/"],
     "disableAutoUpdate": false
 }

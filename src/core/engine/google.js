@@ -4,7 +4,7 @@ const { setImmediate } = require('timers');
 const {
     requestWithTimeout, CHROME_USER_AGENT, ensureControl, assertActiveControl,
     getRemainingTime, createApiLogger, reportApiFailure,
-    readJSONResponse, runWithTimeout, createCancelledError
+    readJSONResponse, runWithTimeout, createCancelledError, isCancelledError
 } = require('../../utils/request-timeout');
 const { toGoogleLanguageCode } = require('../../utils/language-codes');
 
@@ -103,7 +103,48 @@ async function readGoogleResponse(response, control, log) {
     return body;
 }
 
-async function gtx({ text, targetLang, sourceLang = 'auto', control, logApiPayload }, errorReads) {
+// Endpoint of the Google Translate Android app, used by the old translate-chat mod for years.
+// It still answers over HTTP/1.1 (node-fetch), while client=gtx may return 429 for HTTP/1.1
+// clients from some networks. Primary; gtx stays as the fallback.
+const ANDROID_URL = 'https://translate.google.com/translate_a/single?client=at&dt=t&dt=ld&dj=1&ie=UTF-8&oe=UTF-8';
+const ANDROID_USER_AGENT = 'AndroidTranslate/5.3.0.RC02.130475354-53000263 5.1 phone TRANSLATE_OPM5_TEST_1';
+// A stalled first endpoint must leave time for the gtx fallback.
+const ANDROID_TIMEOUT_MS = 8000;
+
+async function android({ text, targetLang, sourceLang = 'auto', control, logApiPayload, onDetectedLanguage }) {
+    const log = createApiLogger(logApiPayload, { provider: 'Google Android' });
+    try {
+        control = ensureControl(control);
+        const sl = toGoogleLanguageCode(sourceLang);
+        const tl = toGoogleLanguageCode(targetLang);
+        const body = new URLSearchParams({ sl, tl, q: text }).toString();
+        log('Request', { body: { client: 'at', sl, tl, q: text } });
+        const result = await requestWithTimeout(ANDROID_URL, {
+            method: 'POST',
+            body,
+            headers: {
+                'User-Agent': ANDROID_USER_AGENT,
+                'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8'
+            }
+        }, Math.min(getRemainingTime(control), ANDROID_TIMEOUT_MS), async response => {
+            assertActiveControl(control);
+            if (!response.ok) throw googleHTTPError('Google Android', response);
+            const data = await readGoogleResponse(response, control, log);
+            if (!data || !Array.isArray(data.sentences)) throw new Error('Invalid Google Android response');
+            if (typeof onDetectedLanguage === 'function' && typeof data.src === 'string') {
+                try { onDetectedLanguage(data.src); } catch (_) {}
+            }
+            // Several sentences come as several entries; the last one may be a transliteration.
+            return data.sentences.map(item => item && item.trans).filter(item => typeof item === 'string').join('');
+        }, control);
+        assertActiveControl(control);
+        return result;
+    } catch (error) {
+        throw reportApiFailure(log, error, control);
+    }
+}
+
+async function gtx({ text, targetLang, sourceLang = 'auto', control, logApiPayload, onDetectedLanguage }, errorReads) {
     const log = createApiLogger(logApiPayload, { provider: 'Google GTX' });
     try {
         control = ensureControl(control);
@@ -123,6 +164,11 @@ async function gtx({ text, targetLang, sourceLang = 'auto', control, logApiPaylo
             }
             const data = await readGoogleResponse(response, control, log);
             if (!data || !Array.isArray(data[0])) throw new Error('Invalid Google GTX response');
+            // data[2] is the source language Google detected; lets the caller drop
+            // "translations" of text that already was in the target language.
+            if (typeof onDetectedLanguage === 'function' && typeof data[2] === 'string') {
+                try { onDetectedLanguage(data[2]); } catch (_) {}
+            }
             return data[0].map(item => item[0]).filter(Boolean).join('');
         }, control);
         if (errorResponse) {
@@ -145,7 +191,14 @@ async function translate(options) {
     }
     const errorReads = new Set();
     try {
-        const result = await gtx({ ...options, control }, errorReads);
+        let result;
+        try {
+            result = await android({ ...options, control });
+        } catch (error) {
+            if (isCancelledError(error)) throw error;
+            assertActiveControl(control);
+            result = await gtx({ ...options, control }, errorReads);
+        }
         assertActiveControl(control);
         return result;
     } finally {
@@ -163,5 +216,6 @@ module.exports = {
     supportsModels: false,
     mapLanguageCode: toGoogleLanguageCode,
     translate,
+    android,
     gtx
 };

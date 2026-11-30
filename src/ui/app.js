@@ -104,6 +104,7 @@ class SettingsUI {
     this.confirmation = null;
     this.lastDirty = null;
     this.cacheResults = null;
+    this.exceptionFilter = '';
     this.cacheDeleteCustom = new Set();
     this.contextHistoryExpanded = false;
     this.contextHistoryChannel = '__all__';
@@ -482,6 +483,7 @@ class SettingsUI {
     this.renderInterfaces();
     this.renderCache();
     this.renderCacheDeleteControls();
+    this.renderExceptions();
     const context = this.state.context || {};
     this.id('context-stats').textContent = this.t('contextStats', context.totalChannels ?? 0, context.totalMessages ?? 0);
     this.renderContextHistory();
@@ -770,6 +772,7 @@ class SettingsUI {
     const basicSwitches = this.node('div', 'switch-tiles');
     this.field(basicSwitches, 'enabled', 'moduleEnabled', 'boolean', {}, '', true);
     this.field(basicSwitches, 'sendMode', 'sendMode', 'boolean', {}, '', true);
+    this.field(basicSwitches, 'sendPrefixOnly', 'sendPrefixOnly', 'boolean', {}, '', true);
     const languages = this.node('div', 'stack language-grid');
     this.field(languages, 'sourceLang', 'sourceLanguage', 'language');
     this.field(languages, 'targetLang', 'targetLanguage', 'language');
@@ -792,10 +795,11 @@ class SettingsUI {
     interfaceContainer.id = 'interfaces';
     interfaces.append(interfaceContainer);
 
+    const exceptions = this.buildExceptions();
     const cache = this.buildCache();
     const context = this.buildContext();
 
-    cards.append(basic, endpoints, interfaces, cache, context);
+    cards.append(basic, exceptions, endpoints, interfaces, cache, context);
     app.append(header, cards);
   }
   buildContext() {
@@ -1798,6 +1802,78 @@ class SettingsUI {
     this.directionErrors = this.directionErrors || {};
     this.directionErrors[direction] = response ? '' : error?.textContent || this.t('uiOperationFailed');
     this.renderDirections();
+  }
+  buildExceptions() {
+    const card = this.card('exceptionWords', 'full-width', 'uiExceptionWordsHint');
+    const error = this.node('p', 'error');
+    error.id = 'exception-error';
+    const actions = this.node('div', 'card-actions');
+    const reset = this.button('uiExceptionReset', async () => {
+      if (this.busy.has('exceptions')) return;
+      if (!await this.confirm('uiExceptionResetTitle', this.t('uiExceptionResetBody'), 'uiExceptionReset')) return;
+      await this.perform('exceptions', 'exceptions:reset', {}, error);
+    }, 'button-sm');
+    reset.id = 'exception-reset';
+    actions.append(reset);
+    card.firstElementChild.append(actions);
+
+    const toolbar = this.node('div', 'exception-toolbar');
+    const form = this.node('form', 'field-row exception-form');
+    const input = this.node('input');
+    input.type = 'text'; input.id = 'exception-input'; input.maxLength = 200; input.dataset.focus = 'exception-input';
+    input.setAttribute('aria-describedby', error.id);
+    const add = this.button('uiExceptionAdd', () => {}, 'button-sm button-primary');
+    add.type = 'submit'; add.id = 'exception-add';
+    form.append(input, add);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!input.value.trim()) { error.textContent = this.t('exceptionEmpty'); return; }
+      const response = await this.perform('exceptions', 'exceptions:add', { text: input.value }, error);
+      if (response) input.value = '';
+    });
+
+    const filter = this.node('input', 'exception-filter');
+    filter.type = 'search'; filter.id = 'exception-filter';
+    filter.addEventListener('input', () => { this.exceptionFilter = filter.value; this.renderExceptions(); });
+    const count = this.node('span', 'note exception-count');
+    count.id = 'exception-count';
+    toolbar.append(form, filter, count);
+
+    const list = this.node('div', 'exception-list');
+    list.id = 'exception-list';
+    card.append(toolbar, error, list);
+    return card;
+  }
+  renderExceptions() {
+    const words = Array.isArray(this.state.exceptionWords) ? this.state.exceptionWords : [];
+    const busy = this.busy.has('exceptions');
+    this.id('exception-add').disabled = busy;
+    this.id('exception-reset').disabled = busy;
+    this.id('exception-input').placeholder = this.t('uiExceptionPlaceholder');
+    this.id('exception-filter').placeholder = this.t('uiExceptionFilter');
+    this.id('exception-filter').setAttribute('aria-label', this.t('uiExceptionFilter'));
+    this.id('exception-count').textContent = this.t('uiExceptionCount', words.length);
+    const query = this.exceptionFilter.trim().toLowerCase();
+    const shown = query ? words.filter(word => word.includes(query)) : words;
+    const list = this.id('exception-list');
+    const signature = [this.state.language, busy, query, ...shown].join('\n');
+    if (list.dataset.signature === signature) return;
+    list.dataset.signature = signature;
+    list.replaceChildren();
+    if (!shown.length) {
+      list.append(this.node('p', 'note', this.t('uiExceptionNoMatch')));
+      return;
+    }
+    for (const word of shown) {
+      const chip = this.node('span', 'exception-chip');
+      const label = this.t('uiExceptionRemove', word);
+      const remove = this.node('button', 'exception-remove', '\u00d7');
+      remove.type = 'button'; remove.disabled = busy; remove.title = label;
+      remove.setAttribute('aria-label', label);
+      remove.addEventListener('click', () => this.perform('exceptions', 'exceptions:delete', { text: word }, this.id('exception-error')));
+      chip.append(this.node('span', 'exception-word', word), remove);
+      list.append(chip);
+    }
   }
   buildCache() {
     const card = this.card('cacheSettings', 'full-width', 'uiCacheSectionHint');

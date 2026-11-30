@@ -18,7 +18,9 @@ const {
     assertActiveControl, isCancelledError, getRemainingTime, runWithTimeout
 } = require('../utils/request-timeout');
 const TRANSLATION_TEST_TIMEOUT_MS = 30000;
-const { normalizeLanguageCode, isChineseLanguageCode } = require('../utils/language-codes');
+const { normalizeLanguageCode, toAppLanguageCode } = require('../utils/language-codes');
+const { checkTargetScript } = require('../utils/chat-filters');
+const DETECTOR_MIN_LETTERS = 20;
 const { DEFAULT_THINKING_CONFIG } = require('./reasoning/reasoning-controller');
 const ai = require('./engine/ai-engine');
 const deepl = require('./engine/deepl');
@@ -278,8 +280,9 @@ class TranslationService {
         const providerName = this._getProviderName(endpointInfo);
         const providerId = getProviderId(endpointInfo);
         let translatedText;
+        let detectedLang = null;
         if (providerId === 'google') {
-            translatedText = await this._translateWithGoogle(text, targetLang, sourceLang, control);
+            translatedText = await this._translateWithGoogle(text, targetLang, sourceLang, control, lang => { detectedLang = lang; });
         } else {
             translatedText = await getEngine(providerId).translate({
                 text,
@@ -295,7 +298,7 @@ class TranslationService {
             });
         }
         assertActiveControl(control);
-        return { text: translatedText, provider: providerName };
+        return { text: translatedText, provider: providerName, detectedLang };
     }
 
     /**
@@ -347,22 +350,11 @@ class TranslationService {
         assertActiveControl(control);
         sourceLang = normalizeLanguageCode(sourceLang);
         targetLang = normalizeLanguageCode(targetLang);
-        // Language detection for skip logic
-        const detectedLangCode = this._detectLanguage(text);
-
-        // Skip translation if detected language matches target language
-        if (detectedLangCode && detectedLangCode === targetLang) {
+        // Already in the target language? 1) by alphabet, 2) by the detector on long Latin text.
+        // The detector is wrong too often on short chat lines ("го в данж" -> bg, "need tank" -> et),
+        // so it is never used as the source language: a wrong source spoils the translation itself.
+        if (this._isAlreadyInTargetLanguage(text, targetLang)) {
             return { text, provider: 'Skip' };
-        }
-
-        // Chinese simplified/traditional interoperability - skip translation
-        if (detectedLangCode && isChineseLanguageCode(detectedLangCode) && isChineseLanguageCode(targetLang)) {
-            return { text, provider: 'Skip' };
-        }
-
-        // Use detected language as source language when sourceLang is 'auto'
-        if (sourceLang === 'auto' && detectedLangCode) {
-            sourceLang = detectedLangCode;
         }
 
         // Check cache
@@ -384,11 +376,25 @@ class TranslationService {
         if (typeof result.text !== 'string' || !result.text.trim()) {
             throw new Error('Invalid translation response');
         }
+        // 3) The provider itself says the text already was in the target language.
+        if (result.detectedLang && toAppLanguageCode(result.detectedLang) === targetLang) {
+            if (useCache) this.cacheManager.set(cacheKey, text);
+            return { text, provider: 'Skip' };
+        }
         if (useCache && result.text) {
             assertActiveControl(control);
             this.cacheManager.set(cacheKey, result.text);
         }
         return result;
+    }
+
+    _isAlreadyInTargetLanguage(text, targetLang) {
+        const verdict = checkTargetScript(text, targetLang);
+        if (verdict !== null) return verdict === 'skip';
+        // Latin text, Latin-script target: trust the detector only on longer text.
+        const letterCount = (String(text).match(/\p{L}/gu) || []).length;
+        if (letterCount < DETECTOR_MIN_LETTERS) return false;
+        return this._detectLanguage(text) === targetLang;
     }
 
     async translateTask(options, control = null, meta = {}) {
@@ -515,9 +521,9 @@ class TranslationService {
      * Translate using the Google GTX API
      * @private
      */
-    async _translateWithGoogle(text, targetLang, sourceLang, control = null) {
+    async _translateWithGoogle(text, targetLang, sourceLang, control = null, onDetectedLanguage = undefined) {
         const result = await getEngine('google').translate({
-            text, targetLang, sourceLang, control,
+            text, targetLang, sourceLang, control, onDetectedLanguage,
             logApiPayload: this.apiLogEnabled ? this._logApiPayload.bind(this) : undefined
         });
         assertActiveControl(control);

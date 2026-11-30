@@ -14,7 +14,8 @@ const SERVICE_ACTIONS = new Set([
   'settings:set', 'endpoint:add', 'endpoint:update', 'endpoint:delete', 'endpoint:select', 'endpoint:test',
   'models:fetch', 'models:set', 'models:add', 'models:delete',
   'cache:save', 'cache:search', 'cache:delete', 'apilog:toggle',
-  'context:history', 'context:clear'
+  'context:history', 'context:clear',
+  'exceptions:add', 'exceptions:delete', 'exceptions:reset'
 ]);
 
 // Each Translator owns its settings window, even with multiple game clients.

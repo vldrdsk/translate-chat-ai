@@ -18,6 +18,15 @@ function toGoogleLanguageCode(language) {
   return normalized;
 }
 
+// Provider language codes (Google: iw, zh-CN, zh-TW) -> codes used in settings.
+function toAppLanguageCode(language) {
+  const code = String(language);
+  if (code === 'iw') return 'he';
+  if (code === 'zh-CN' || code === 'zh') return 'zh-Hans';
+  if (code === 'zh-TW') return 'zh-Hant';
+  return normalizeLanguageCode(code);
+}
+
 function normalizeTranslationOptions(options) {
   const { text, sourceLang = 'auto', targetLang } = options;
   if (typeof text !== 'string') throw new TypeError('Translation text must be a string');
@@ -31,4 +40,4 @@ function normalizeTranslationOptions(options) {
   };
 }
 
-module.exports = { normalizeLanguageCode, isChineseLanguageCode, toGoogleLanguageCode, normalizeTranslationOptions };
+module.exports = { normalizeLanguageCode, isChineseLanguageCode, toGoogleLanguageCode, toAppLanguageCode, normalizeTranslationOptions };

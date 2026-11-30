@@ -4,6 +4,8 @@ A TERA chat plugin for two-way message translation, with independently configura
 
 [English](README.md) | [简体中文](README-zh.md) | [Русский](README-ru.md)
 
+> **This is a fork** of [mods-for-me/translate-chat-ai](https://github.com/mods-for-me/translate-chat-ai). Outgoing messages are translated only when they start with a dot (`.how are you`), messages already in the target language are skipped for any language, and the list of words not to translate is editable (`/8 translate ignore`). Full list of changes (in Russian): [CHANGES-ru.md](CHANGES-ru.md).
+
 ---
 
 ## Requirements

@@ -15,6 +15,11 @@ const { normalize } = require('../utils/normalize');
 const { ChatQueueManager } = require('../managers/chat-queue-manager');
 const { handleTranslationError } = require('../utils/error-handler');
 const { assertActiveControl, createCancelledError, isCancelledError, TRANSLATION_TASK_TIMEOUT_CODE } = require('../utils/request-timeout');
+const { isJunkMessage, checkTargetScript, stripTriggerPrefix, chatToPlain, escapeChat, isSameText } = require('../utils/chat-filters');
+const { normalizeLanguageCode, toAppLanguageCode } = require('../utils/language-codes');
+
+const DEFAULT_SEND_PREFIX = '.';
+const hasLetters = text => /\p{L}/u.test(text);
 
 const PRIVATE_CHANNEL_OFFSET = 11;
 const TOOLBOX_PRIVATE_CHANNEL_INDEX = 7;
@@ -216,9 +221,11 @@ class ChatHooks {
             return this._handleIncoming(event, packet, version);
         };
 
+        // Same versions as the old translate-chat mod: S_CHAT/S_WHISPER changed in patch 108.
+        const chatVersion = this.mod.majorPatchVersion >= 108 ? 4 : 3;
         const INCOMING_PACKETS = [
-            ['S_CHAT', 3],
-            ['S_WHISPER', 3],
+            ['S_CHAT', chatVersion],
+            ['S_WHISPER', chatVersion],
             ['S_PRIVATE_CHAT', 1]
         ];
 
@@ -235,6 +242,17 @@ class ChatHooks {
         const handler = (packet, version, event) => {
             if (this.disposed || this.disposing || !this.mod.settings.enabled || !this.mod.settings.sendMode) return;
             if (packet === 'C_CHAT' && event.channel === PRIVATE_CHANNEL_OFFSET + TOOLBOX_PRIVATE_CHANNEL_INDEX) return;
+
+            // Trigger mode: only ".text" is translated, everything else goes as typed, without requests.
+            if (this.mod.settings.sendPrefixOnly !== false) {
+                const stripped = stripTriggerPrefix(event.message, this._getSendPrefix());
+                if (stripped === null) return this._passOutgoing(event, packet, version);
+                // "...", ".", ".)" are not commands to translate: leave them as typed.
+                if (!hasLetters(chatToPlain(stripped)) && !stripped.includes('ChatLinkAction') && !stripped.includes('chatLinkAction')) {
+                    return this._passOutgoing(event, packet, version);
+                }
+                event = { ...event, message: stripped };
+            }
 
             // Check if message contains game special link tags
             if (event.message.includes('ChatLinkAction') || event.message.includes('chatLinkAction')) {
@@ -274,6 +292,29 @@ class ChatHooks {
         return !!this.contextManager;
     }
 
+    /**
+     * A message sent without translation. Goes out at once, unless an earlier message of the
+     * same channel is still being translated: then it waits its turn in the queue.
+     */
+    _passOutgoing(event, packet, version) {
+        if (!this.queueManager.hasPending('send', this._getChannelKey(packet, event))) return undefined;
+        this._handleOutgoing(event, packet, version, true);
+        return false;
+    }
+
+    _getSendPrefix() {
+        const prefix = this.mod.settings.sendPrefix;
+        return typeof prefix === 'string' && prefix.length ? prefix : DEFAULT_SEND_PREFIX;
+    }
+
+    /**
+     * Incoming messages that need no request: junk ("ty", "xd", one letter) and text already
+     * written in the target language's alphabet. They pass to the client untouched.
+     */
+    _shouldSkipIncoming(sanitized) {
+        return isJunkMessage(sanitized, this.mod.settings.exceptionWords) || checkTargetScript(sanitized, normalizeLanguageCode(this.mod.settings.targetLang)) === 'skip';
+    }
+
     _getChannelKey(packet, event) {
         if (packet === 'S_PRIVATE_CHAT' && Number.isInteger(event?.channel)) return `private_${event.channel >>> 0}`;
         const slot = this._getPrivateChannelSlot(packet, event);
@@ -311,8 +352,29 @@ class ChatHooks {
      * @private
      */
     _handleIncoming(event, packet, version) {
-        const sanitized = event.message.replace(/<(.+?)>|&rt;|&lt;|&gt;/g, '').replace(/\s+$/, '');
+        const sanitized = chatToPlain(event.message);
         if (sanitized === '') return;
+
+        if (this._shouldSkipIncoming(sanitized)) {
+            try {
+                if (this._isContextEnabled()) {
+                    const channelKey = this._getChannelKey(packet, event);
+                    this.contextManager.addMessage(channelKey, event.name || event.authorName || 'Unknown', sanitized, false);
+                }
+            } catch (error) {
+                this.mod.error('Failed to remember skipped message:', error);
+            }
+            // Shown at once, unless earlier messages of this channel wait for their translation:
+            // then it keeps its place in the queue (no request is made for it).
+            if (!this.queueManager.hasPending('receive', this._getChannelKey(packet, event))) return;
+            try {
+                const task = this._createTask(event, packet, version, 'receive', sanitized, true);
+                return this.queueManager.enqueue('receive', task.channelKey, task) === true ? false : undefined;
+            } catch (error) {
+                this._reportFailure({ direction: 'receive' }, error);
+            }
+            return;
+        }
 
         try {
             const task = this._createTask(event, packet, version, 'receive', sanitized);
@@ -332,7 +394,7 @@ class ChatHooks {
      */
     _handleOutgoing(event, packet, version, direct = false) {
         const hasGameLink = event.message.includes('ChatLinkAction') || event.message.includes('chatLinkAction');
-        const sanitized = hasGameLink ? '' : event.message.replace(/<(.+?)>|&rt;|&lt;|&gt;/g, '').replace(/\s+$/, '');
+        const sanitized = hasGameLink ? '' : chatToPlain(event.message);
         try {
             const task = this._createTask(event, packet, version, 'send', sanitized, direct || sanitized === '');
             this.queueManager.enqueue('send', task.channelKey, task);
@@ -439,10 +501,13 @@ class ChatHooks {
     _completeTask(task, result, meta) {
         if (!this._canProcess(task)) return;
         result = this._recordOutcome(task, { result, ...meta });
-        const sameText = result.provider === 'Skip' || result.text === task.sanitized;
-        const contextCount = task.contextOptions?.contextHistory.length || 0;
+        const sameText = result.provider === 'Skip' || isSameText(result.text, task.sanitized);
+        // Google reports the source language: show "(de-ru)" like the old mod did.
+        const languagePair = result.detectedLang ? `${toAppLanguageCode(result.detectedLang)}-${task.targetLang}` : '';
+        // Google does not use context: no "+N" in its label.
+        const contextCount = languagePair ? 0 : (task.contextOptions?.contextHistory.length || 0);
         const provider = formatProviderLabel({
-            provider: simplifyModelName(result.provider),
+            provider: languagePair || simplifyModelName(result.provider),
             usedFallback: result.usedFallback,
             primaryProvider: simplifyModelName(result.primaryProvider),
             primaryErrorType: result.primaryErrorType
@@ -452,7 +517,7 @@ class ChatHooks {
             if (sameText) return;
             const text = this.mod.publisher === 'eme' ? normalizeNa(result.text) : result.text;
             try {
-                this._sendPacket(task, { ...task.event, message: `<FONT>(${provider}) ${text}</FONT>` });
+                this._sendPacket(task, { ...task.event, message: `<FONT>(${escapeChat(provider)}) ${escapeChat(text)}</FONT>` });
             } catch (error) {
                 if (this._isTaskSessionActive(task)) this._reportFailure(task, error);
             }
@@ -460,7 +525,7 @@ class ChatHooks {
         }
 
         const outgoing = task.direct || sameText ? { ...task.event } : {
-            ...task.event, message: `<FONT>${result.text}</FONT>`
+            ...task.event, message: `<FONT>${escapeChat(result.text)}</FONT>`
         };
         try {
             this._sendPacket(task, outgoing);
@@ -483,7 +548,7 @@ class ChatHooks {
         } finally {
             if (this._isTaskSessionActive(task) && !task.direct && !sameText) {
                 try {
-                    this.mod.command.message(`(${provider}) ${task.sanitized}`);
+                    this.mod.command.message(`(${escapeChat(provider)}) ${escapeChat(task.sanitized)}`);
                 } catch (error) {
                     if (this._isTaskSessionActive(task)) throw error;
                 }
@@ -513,8 +578,8 @@ class ChatHooks {
         this.mod.error(`${task.direction === 'send' ? 'Outgoing' : 'Incoming'} message translation failed:`, error);
         const type = formatFallbackFailure(error) || handleTranslationError(error, '', (key, ...args) => this.i18n.t(key, ...args)).type;
         this.mod.command.message(task.direction === 'send'
-            ? this.i18n.t('translationSendFailed', task.sanitized || '', type)
-            : `(${type})`);
+            ? this.i18n.t('translationSendFailed', escapeChat(task.sanitized || ''), escapeChat(type))
+            : `(${escapeChat(type)})`);
     }
 
     /**

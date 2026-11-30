@@ -3,15 +3,21 @@
 const { normalizeLanguageCode } = require('./utils/language-codes');
 const { DEFAULT_THINKING_CONFIG } = require('./core/reasoning/reasoning-controller');
 const { clampContextMaxMessages } = require('./managers/context-manager');
+const { DEFAULT_EXCEPTION_WORDS, normalizeExceptionList } = require('./utils/chat-filters');
 
 const DefaultSettings = {
   enabled: true,
   sourceLang: 'auto',
-  targetLang: 'en',
+  targetLang: 'ru',
   sendMode: true,
+  // Outgoing messages are translated only when they start with sendPrefix (".text").
+  sendPrefixOnly: true,
+  sendPrefix: '.',
   sendLang: 'en',
   useCache: true,
-  interfaceLanguage: 'en',
+  interfaceLanguage: 'ru',
+  // Incoming messages consisting of one of these words/phrases are not translated.
+  exceptionWords: DEFAULT_EXCEPTION_WORDS.slice(),
 
   endpoints: {
 
@@ -109,6 +115,10 @@ module.exports = function MigrateSettings(fromVersion, toVersion, settings) {
   if (typeof migrated.context.includeOriginal !== 'boolean') {
     migrated.context.includeOriginal = DefaultSettings.context.includeOriginal;
   }
+
+  migrated.exceptionWords = Array.isArray(settings?.exceptionWords)
+    ? normalizeExceptionList(settings.exceptionWords)
+    : DEFAULT_EXCEPTION_WORDS.slice();
 
   for (const key of ['sourceLang', 'targetLang', 'sendLang', 'interfaceLanguage']) {
     migrated[key] = normalizeLanguageCode(migrated[key]);

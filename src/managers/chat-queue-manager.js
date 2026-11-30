@@ -92,6 +92,12 @@ class ChatQueueManager {
     return job.admissionFailed ? null : true;
   }
 
+  /** True while the channel lane still has messages waiting to be shown or sent. */
+  hasPending(direction, channelKey) {
+    const lane = this._lanes[direction]?.get(channelKey);
+    return !!lane && lane.jobs.length > 0;
+  }
+
   cancelWhere(predicate, reason) {
     const counts = { receive: 0, send: 0 };
     const jobs = [];

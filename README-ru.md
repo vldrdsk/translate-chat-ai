@@ -4,6 +4,8 @@
 
 [English](README.md) | [简体中文](README-zh.md) | [Русский](README-ru.md)
 
+> **Это форк** [mods-for-me/translate-chat-ai](https://github.com/mods-for-me/translate-chat-ai). Главное отличие: исходящие переводятся только по точке в начале (`.что тут происходит?`), а сообщения, уже написанные на нужном языке, не переводятся для любого языка. Плюс управляемый список слов без перевода (`/8 translate ignore`). Все отличия: [CHANGES-ru.md](CHANGES-ru.md).
+
 ---
 
 ## Требования

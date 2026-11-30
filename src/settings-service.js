@@ -8,6 +8,7 @@ const { normalizeLanguageCode } = require('./utils/language-codes');
 const { handleTranslationError } = require('./utils/error-handler');
 const { getThinkingCapability, DEFAULT_THINKING_MODE } = require('./core/reasoning/reasoning-controller');
 const { CONTEXT_MAX_MESSAGES_LIMIT } = require('./managers/context-manager');
+const { normalizeExceptionWord, normalizeExceptionList, DEFAULT_EXCEPTION_WORDS } = require('./utils/chat-filters');
 
 const DONATION_ADDRESS = '0x2548cf7cE5d6336D7160C336Ed3F5b2247aE25e6';
 const DIRECTIONS = ['receive', 'send', 'fallback'];
@@ -22,10 +23,11 @@ const languageSetting = (defaultValue, allowAuto = true) => ({
 const SETTINGS_SCHEMA = {
   enabled: booleanSetting(),
   sendMode: booleanSetting(),
+  sendPrefixOnly: booleanSetting(),
   sourceLang: languageSetting('auto'),
-  targetLang: languageSetting('en', false),
+  targetLang: languageSetting('ru', false),
   sendLang: languageSetting('en'),
-  interfaceLanguage: { type: 'language', default: 'en', validate: value => SUPPORTED_INTERFACE_LANGUAGES.includes(value), error: () => 'invalidLanguage' },
+  interfaceLanguage: { type: 'language', default: 'ru', validate: value => SUPPORTED_INTERFACE_LANGUAGES.includes(value), error: () => 'invalidLanguage' },
   useCache: booleanSetting(),
   cacheMaxSize: { path: 'cache.maxSize', type: 'number', default: 20000, validate: value => Number.isSafeInteger(value) && value > 0, error: () => 'positiveInteger' },
   cacheInterval: { path: 'cache.autoSaveInterval', type: 'number', default: 10, validate: value => value >= 0, error: () => 'nonNegativeNumber', normalize: value => Math.min(value, 1440) },
@@ -113,7 +115,8 @@ class SettingsService extends EventEmitter {
       languages: AVAILABLE_LANGUAGES.slice(), interfaceLanguages: SUPPORTED_INTERFACE_LANGUAGES.slice(),
       directions, endpoints, cache: { ...this.translator.getCacheStats() },
       context: { ...this.translator.getContextStats(), revision: contextRevision, savedMaxMessages: this.endpointManager.getContextSavedMaxMessages() },
-      apiLog: this.translator.translationService?.apiLogEnabled === true, donationAddress: DONATION_ADDRESS
+      apiLog: this.translator.translationService?.apiLogEnabled === true, donationAddress: DONATION_ADDRESS,
+      exceptionWords: this._exceptionWords()
     };
   }
 
@@ -247,12 +250,73 @@ class SettingsService extends EventEmitter {
         }
         return { success: true, message: this._text('uiContextCleared'), data: { channel: channel || '__all__' } };
       }
+      case 'exceptions:add': return this._addExceptionWords(payload.text);
+      case 'exceptions:delete': return this._deleteExceptionWords(payload.text);
+      case 'exceptions:reset': {
+        await this._saveExceptionWords(DEFAULT_EXCEPTION_WORDS.slice());
+        return { success: true, message: this._text('exceptionResetDone', DEFAULT_EXCEPTION_WORDS.length), data: { count: DEFAULT_EXCEPTION_WORDS.length } };
+      }
       case 'apilog:toggle': {
         const apiLog = this.translator.toggleApiLog();
         return { success: true, message: this._text(apiLog ? 'uiApiLogOn' : 'uiApiLogOff'), data: { apiLog } };
       }
       default: this._invalid('uiUnknownAction');
     }
+  }
+
+  _exceptionWords() {
+    const words = this.mod.settings.exceptionWords;
+    return Array.isArray(words) ? words.slice() : DEFAULT_EXCEPTION_WORDS.slice();
+  }
+
+  // "ty, thx,  brb" -> [{ raw: 'ty', key: 'ty' }, ...]; several entries are separated by commas.
+  _parseExceptionInput(text) {
+    if (typeof text !== 'string' || !text.trim()) this._invalid('exceptionEmpty');
+    return text.split(',').map(raw => raw.trim()).filter(Boolean).map(raw => ({ raw, key: normalizeExceptionWord(raw) }));
+  }
+
+  async _saveExceptionWords(words) {
+    const previous = this.mod.settings.exceptionWords;
+    // Always a new array: chat filters cache their lookup set per array.
+    this.mod.settings.exceptionWords = normalizeExceptionList(words);
+    try {
+      if (await this.mod.saveSettings() === false) this._invalid('saveFailed', this._text('unknownError'));
+    } catch (error) {
+      this.mod.settings.exceptionWords = previous;
+      throw error;
+    }
+  }
+
+  async _addExceptionWords(text) {
+    const items = this._parseExceptionInput(text);
+    const current = this._exceptionWords();
+    const known = new Set(current);
+    const added = [], existed = [], invalid = [];
+    for (const { raw, key } of items) {
+      if (!key) invalid.push(raw);
+      else if (known.has(key)) existed.push(key);
+      else { known.add(key); added.push(key); }
+    }
+    if (!added.length && !existed.length) this._invalid('exceptionNoLetters', invalid.join(', ') || text);
+    if (added.length) await this._saveExceptionWords([...current, ...added]);
+    const parts = [];
+    if (added.length) parts.push(this._text('exceptionAdded', added.join(', ')));
+    if (existed.length) parts.push(this._text('exceptionExisted', existed.join(', ')));
+    if (invalid.length) parts.push(this._text('exceptionNoLetters', invalid.join(', ')));
+    return { success: true, message: parts.join(' '), data: { added, existed, invalid, count: known.size } };
+  }
+
+  async _deleteExceptionWords(text) {
+    const items = this._parseExceptionInput(text);
+    const current = this._exceptionWords();
+    const remove = new Set(items.map(item => item.key).filter(Boolean));
+    const removed = current.filter(word => remove.has(word));
+    const notFound = items.filter(item => !item.key || !current.includes(item.key)).map(item => item.raw);
+    if (!removed.length) this._invalid('exceptionNotFound', notFound.join(', ') || text);
+    await this._saveExceptionWords(current.filter(word => !remove.has(word)));
+    const parts = [this._text('exceptionRemoved', removed.join(', '))];
+    if (notFound.length) parts.push(this._text('exceptionNotFound', notFound.join(', ')));
+    return { success: true, message: parts.join(' '), data: { removed, notFound, count: current.length - removed.length } };
   }
 
   async _testEndpoint(payload) {
