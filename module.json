@@ -1,7 +1,7 @@
 {
     "name": "translate-chat-ai",
     "author": "hyacinth",
-    "version": "11/28/2026",
+    "version": "1.0.0",
     "description": "Translates incoming and outgoing messages to another language using AI models.",
     "supportUrl": "https://github.com/vldrdsk/translate-chat-ai/issues",
     "options": {
