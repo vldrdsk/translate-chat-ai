@@ -1,7 +1,15 @@
 'use strict';
 
 const { ipcRenderer } = require('electron');
-const { randomUUID } = require('crypto');
+const nodeCrypto = require('crypto');
+// Electron 11 / Node 12 has no crypto.randomUUID.
+const randomUUID = typeof nodeCrypto.randomUUID === 'function' ? () => nodeCrypto.randomUUID() : () => {
+  const b = nodeCrypto.randomBytes(16);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
 const CHANNELS = {
   request: 'translate-chat-ai:request', response: 'translate-chat-ai:response',
   state: 'translate-chat-ai:state', window: 'translate-chat-ai:window'

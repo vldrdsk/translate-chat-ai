@@ -1,6 +1,6 @@
 'use strict';
 
-const { randomUUID } = require('crypto');
+const { randomUUID } = require('../../utils/compat');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
 const { CHROME_USER_AGENT, ensureControl, requestJSON, createApiLogger, reportApiFailure } = require('../../utils/request-timeout');
 const { responseError, unsupportedTarget, translationText } = require('../../utils/error-handler');

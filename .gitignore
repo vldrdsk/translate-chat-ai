@@ -4,3 +4,7 @@ scripts
 logs
 /tests/
 /docs/
+
+/config.json
+/module.config.json
+/data/

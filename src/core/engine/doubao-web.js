@@ -1,7 +1,8 @@
 'use strict';
 
 const { StringDecoder } = require('string_decoder');
-const { randomBytes, randomUUID } = require('crypto');
+const { randomBytes } = require('crypto');
+const { randomUUID } = require('../../utils/compat');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
 const {
     requestWithTimeout, CHROME_USER_AGENT, ensureControl, readErrorJSON, httpError,

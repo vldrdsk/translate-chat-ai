@@ -126,7 +126,12 @@ class GuiHost {
       });
       window.once('closed', () => this.releaseWindow(context));
       window.webContents.on('will-navigate', event => event.preventDefault());
-      window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      if (typeof window.webContents.setWindowOpenHandler === 'function') {
+        window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      } else {
+        // Electron < 12
+        window.webContents.on('new-window', event => event.preventDefault());
+      }
       window.webContents.on('did-fail-load', (_event, code, description) => {
         if (!this.isCurrent(context)) return;
         this.mod.error('Could not load translation settings:', code, description);

@@ -1,5 +1,7 @@
 'use strict';
 
+const { AbortController } = require('./compat');
+
 const TRANSLATION_REQUEST_TIMEOUT_MS = 90000;
 const TRANSLATION_FALLBACK_TIMEOUT_MS = 60000;
 const TRANSLATION_TASK_TIMEOUT_MS = 160000;

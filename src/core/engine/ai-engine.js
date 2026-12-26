@@ -4,7 +4,7 @@ const {
     requestWithTimeout, CHROME_USER_AGENT, ensureControl, readErrorJSON, httpError,
     assertActiveControl, getRemainingTime, readJSONResponse, createApiLogger, reportApiFailure
 } = require('../../utils/request-timeout');
-const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
+const { languageName, normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
 const { CONTEXT_MAX_MESSAGES_LIMIT } = require('../../managers/context-manager');
 const { applyThinkingControl, DEFAULT_THINKING_MODE } = require('../reasoning/reasoning-controller');
 
@@ -49,7 +49,7 @@ function buildTranslationPrompt(text, targetLang, sourceLang, contextOptions = {
         }
     }
 
-    prompt += `[Translate Current Message: ${sourceLang} -> ${targetLang}]\n`;
+    prompt += `[Translate Current Message: ${languageName(sourceLang)} -> ${languageName(targetLang)}]\n`;
 
     if (includeContext) {
         if (contextOptions.senderName) {

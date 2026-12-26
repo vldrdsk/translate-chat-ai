@@ -1,7 +1,7 @@
 {
     "name": "translate-chat-ai",
     "author": "hyacinth",
-    "version": "1.0.0",
+    "version": "1.0.0-classic.1",
     "description": "Translates incoming and outgoing messages to another language using AI models.",
     "supportUrl": "https://github.com/vldrdsk/translate-chat-ai/issues",
     "options": {
@@ -10,6 +10,6 @@
         "settingsFile": "config.json",
         "settingsMigrator": "src/setting_migration.js"
     },
-    "servers": ["https://raw.githubusercontent.com/vldrdsk/translate-chat-ai/main/"],
+    "servers": ["https://raw.githubusercontent.com/vldrdsk/translate-chat-ai/classic-31.04/"],
     "disableAutoUpdate": false
 }

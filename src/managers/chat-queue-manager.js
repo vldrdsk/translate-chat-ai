@@ -1,5 +1,7 @@
 'use strict';
 
+const { AbortController } = require('../utils/compat');
+
 const {
   TRANSLATION_TASK_TIMEOUT_MS,
   TRANSLATION_TASK_TIMEOUT_CODE,

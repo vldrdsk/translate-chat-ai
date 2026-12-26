@@ -1,6 +1,6 @@
 {
   "name": "translate-chat-ai",
-  "version": "1.0.0",
+  "version": "1.0.0-classic.1",
   "description": "Translates incoming and outgoing messages to another language using AI models.",
   "main": "src/index.js",
   "author": "hyacinth",

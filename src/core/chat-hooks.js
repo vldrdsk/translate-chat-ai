@@ -224,8 +224,8 @@ class ChatHooks {
         // Same versions as the old translate-chat mod: S_CHAT/S_WHISPER changed in patch 108.
         const chatVersion = this.mod.majorPatchVersion >= 108 ? 4 : 3;
         const INCOMING_PACKETS = [
-            ['S_CHAT', chatVersion],
-            ['S_WHISPER', chatVersion],
+            ['S_CHAT', 2],
+            ['S_WHISPER', 2],
             ['S_PRIVATE_CHAT', 1]
         ];
 
